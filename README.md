@@ -300,16 +300,73 @@ L'URL du backend est configurable dans `frontend/src/config.js`.
 <details>
 <summary>Voir les instructions</summary>
 
-```bash
-# Namespace et application
-kubectl apply -f k8s/backend/backend.yaml
-kubectl apply -f k8s/frontend/frontend.yaml
-kubectl apply -f k8s/ingress/ingress.yaml
+#### 1. Démarrer Minikube
 
-# Monitoring
-kubectl apply -f k8s/monitoring/namespace.yaml
-kubectl apply -f k8s/monitoring/prometheus.yaml
-kubectl apply -f k8s/monitoring/grafana.yaml
+```bash
+minikube start --driver=docker
+```
+
+#### 2. Pointer Docker vers le daemon Minikube
+
+```powershell
+# PowerShell (Windows)
+minikube docker-env | Invoke-Expression
+```
+
+```bash
+# Linux / macOS
+eval $(minikube docker-env)
+```
+
+> Toutes les images Docker buildées après cette commande seront disponibles dans Minikube.
+
+#### 3. Builder l'image Backend
+
+```bash
+cd backend
+./mvnw clean package -DskipTests
+docker build -t car-management-backend:v1 .
+cd ..
+```
+
+#### 4. Builder l'image Frontend
+
+```bash
+cd frontend
+npm install
+npm run build
+docker build -t car-management-frontend:v1 .
+cd ..
+```
+
+#### 5. Créer le namespace et déployer
+
+```bash
+kubectl create namespace car-management
+
+kubectl apply -f k8s/mysql/mysql.yaml      -n car-management
+kubectl apply -f k8s/backend/backend.yaml  -n car-management
+kubectl apply -f k8s/frontend/frontend.yaml -n car-management
+kubectl apply -f k8s/ingress/ingress.yaml  -n car-management
+```
+
+#### 6. Vérifier que tout est Running
+
+```bash
+kubectl get pods    -n car-management
+kubectl get svc     -n car-management
+kubectl get ingress -n car-management
+```
+
+Tous les pods doivent afficher `STATUS: Running` avant de continuer.
+
+#### 7. Accès via Ingress
+
+Activer l'addon Ingress puis lancer le tunnel :
+
+```bash
+minikube addons enable ingress
+minikube tunnel
 ```
 
 Ajouter dans `C:\Windows\System32\drivers\etc\hosts` :
@@ -317,18 +374,102 @@ Ajouter dans `C:\Windows\System32\drivers\etc\hosts` :
 127.0.0.1    car-management.local
 ```
 
-Puis lancer le tunnel :
+L'application est accessible sur **http://car-management.local**
+
+#### 8. Accès sans Ingress (port-forward)
+
+Si l'Ingress n'est pas disponible, exposer directement les services :
+
 ```bash
-minikube tunnel
+# Frontend — accessible sur http://localhost:3001
+kubectl port-forward svc/frontend-service 3001:80 -n car-management
+
+# Backend — accessible sur http://localhost:9090 (dans un autre terminal)
+kubectl port-forward svc/backend-service 9090:8080 -n car-management
 ```
 
-L'application est accessible sur `http://car-management.local`.
+</details>
+
+### Déploiement du Monitoring (optionnel)
+
+<details>
+<summary>Voir les instructions</summary>
+
+```bash
+kubectl apply -f k8s/monitoring/namespace.yaml
+kubectl apply -f k8s/monitoring/prometheus.yaml
+kubectl apply -f k8s/monitoring/grafana.yaml
+```
+
+Accéder aux dashboards :
+
+```bash
+# Prometheus
+kubectl port-forward svc/prometheus-service 9090:9090 -n monitoring
+
+# Grafana
+kubectl port-forward svc/grafana-service 3000:80 -n monitoring
+```
+
+| Service | URL | Credentials |
+|---|---|---|
+| Prometheus | http://localhost:9090 | — |
+| Grafana | http://localhost:3000 | admin / admin |
 
 </details>
 
 ---
 
-## API Reference
+## Assistant IA — Intégration métier
+
+L'assistant IA n'est pas un simple chatbot décoratif. Il est **directement intégré à la logique métier** de l'application et interroge l'API REST en temps réel.
+
+### Valeur métier
+
+| Besoin métier | Sans assistant | Avec assistant |
+|---|---|---|
+| Trouver toutes les voitures d'une marque | Parcourir la liste manuellement | *"Voitures BMW"* |
+| Filtrer par budget | Trier et comparer les prix | *"Prix inférieur à 150 000"* |
+| Identifier les voitures d'une couleur | Lire ligne par ligne | *"Voitures rouges"* |
+| Connaître le stock disponible | Compter les lignes du tableau | *"Combien de voitures ?"* |
+| Recherche par année | Filtrer manuellement | *"Voitures de 2022"* |
+
+### Fonctionnement technique
+
+```
+Utilisateur (langage naturel)
+        │
+        ▼
+  parseIntent()          ← Analyse locale du message (NLP léger)
+        │
+        ├── LIST_ALL      → GET /voitures
+        ├── FILTER_MARQUE → GET /voitures + filtre côté client
+        ├── FILTER_COULEUR→ GET /voitures + filtre côté client
+        ├── FILTER_ANNEE  → GET /voitures + filtre côté client
+        ├── FILTER_PRIX   → GET /voitures + filtre côté client
+        ├── COUNT         → GET /voitures → .length
+        └── ADD_VOITURE   → Redirection vers le formulaire
+                │
+                ▼
+        Réponse formatée affichée dans le chat
+```
+
+### Exemples de requêtes supportées
+
+```
+"Quelles sont les voitures disponibles ?"
+"Voitures BMW"
+"Prix inférieur à 200 000"
+"Voitures rouges"
+"Voitures de 2022"
+"Combien de voitures ?"
+"Ajouter une voiture"
+"aide"
+```
+
+> L'assistant interroge **toujours les données en temps réel** via l'API — les résultats reflètent l'état actuel de la base de données.
+
+---
 
 | Méthode | Endpoint | Description |
 |---|---|---|
